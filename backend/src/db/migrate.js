@@ -204,6 +204,75 @@ CREATE INDEX IF NOT EXISTS idx_documents_parapheur ON documents(parapheur_id);
 CREATE INDEX IF NOT EXISTS idx_documents_maj       ON documents(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_qr_codes_document   ON qr_codes(document_id);
 CREATE INDEX IF NOT EXISTS idx_historique_document ON document_history(document_id, created_at DESC);
+
+-- ============================================================
+-- V2 : services, circuit des états, commentaires
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS services (
+  id            SERIAL PRIMARY KEY,
+  nom           VARCHAR(100) NOT NULL,
+  est_signature BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at    TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_services_nom       ON services (LOWER(nom));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_services_signature ON services (est_signature) WHERE est_signature;
+
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS etat                VARCHAR(30);
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS etat_depuis         TIMESTAMP WITH TIME ZONE;
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS etat_avant_anomalie VARCHAR(30);
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS service_actuel_id   INTEGER REFERENCES services(id) ON DELETE SET NULL;
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS service_suivant_id  INTEGER REFERENCES services(id) ON DELETE SET NULL;
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS service_depuis      TIMESTAMP WITH TIME ZONE;
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS objet               VARCHAR(255);
+ALTER TABLE parapheurs ADD COLUMN IF NOT EXISTS personne_origine    VARCHAR(150);
+DO $$ BEGIN
+  ALTER TABLE parapheurs ADD CONSTRAINT parapheurs_etat_check CHECK (etat IS NULL OR etat IN (
+    'en_circulation', 'recu', 'en_attente', 'en_traitement', 'traite',
+    'en_attente_signature', 'signe', 'en_anomalie'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE INDEX IF NOT EXISTS idx_parapheurs_service ON parapheurs(service_actuel_id);
+CREATE INDEX IF NOT EXISTS idx_parapheurs_etat    ON parapheurs(etat);
+
+ALTER TABLE noms_qr      ADD COLUMN IF NOT EXISTS objet            VARCHAR(255);
+ALTER TABLE noms_qr      ADD COLUMN IF NOT EXISTS personne_origine VARCHAR(150);
+ALTER TABLE superviseurs ADD COLUMN IF NOT EXISTS service_id       INTEGER REFERENCES services(id) ON DELETE SET NULL;
+ALTER TABLE scans        ADD COLUMN IF NOT EXISTS type_scan        VARCHAR(20);
+
+-- Historique du circuit : un événement n'est jamais modifié après sa création.
+-- Les noms des services sont recopiés pour survivre à la suppression d'un service.
+CREATE TABLE IF NOT EXISTS evenements_parapheur (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  parapheur_id        UUID NOT NULL REFERENCES parapheurs(id) ON DELETE CASCADE,
+  type                VARCHAR(30) NOT NULL,
+  etat_avant          VARCHAR(30),
+  etat_apres          VARCHAR(30),
+  service_id          INTEGER REFERENCES services(id) ON DELETE SET NULL,
+  service_nom         VARCHAR(100),
+  service_suivant_id  INTEGER REFERENCES services(id) ON DELETE SET NULL,
+  service_suivant_nom VARCHAR(100),
+  scan_id             UUID REFERENCES scans(id) ON DELETE SET NULL,
+  motif               TEXT,
+  auteur_id           UUID,
+  auteur_role         VARCHAR(20),
+  date_evenement      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  created_at          TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_evenements_parapheur ON evenements_parapheur(parapheur_id, date_evenement DESC);
+CREATE INDEX IF NOT EXISTS idx_evenements_date      ON evenements_parapheur(date_evenement DESC);
+
+CREATE TABLE IF NOT EXISTS commentaires (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scan_id          UUID NOT NULL UNIQUE REFERENCES scans(id) ON DELETE CASCADE,
+  parapheur_id     UUID NOT NULL REFERENCES parapheurs(id) ON DELETE CASCADE,
+  auteur_id        UUID REFERENCES scanners(id) ON DELETE SET NULL,
+  texte            VARCHAR(1000) NOT NULL,
+  visible_jusqu_au TIMESTAMP WITH TIME ZONE NOT NULL,
+  cle_client       UUID UNIQUE,
+  created_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  updated_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_commentaires_parapheur ON commentaires(parapheur_id, created_at DESC);
 `;
 
 async function migrate() {

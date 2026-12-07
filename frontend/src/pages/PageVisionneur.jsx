@@ -1,18 +1,22 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import client from '../api/client';
+import { classeEtat, formaterDate, libelleEtat } from '../etats';
 
-const STATUTS = {
-  en_circulation: { label: 'En circulation', classe: 'badge-vert' },
-  archive:        { label: 'Archivé',         classe: 'badge-gris' },
-};
+/** Une ligne d'information du visionneur : intitulé, valeur et date rattachée. */
+function Ligne({ titre, valeur, date }) {
+  return (
+    <div style={{ background: 'var(--fond2)', borderRadius: 10, padding: 14 }}>
+      <p style={{ fontSize: 12, color: 'var(--texte2)' }}>{titre}</p>
+      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--bleu)', marginTop: 4 }}>{valeur}</div>
+      {date && <p style={{ fontSize: 12, color: 'var(--texte3)', marginTop: 4 }}>{date}</p>}
+    </div>
+  );
+}
 
-function formaterDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('fr-FR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  });
+function texteService(r) {
+  if (r.etat === 'en_circulation') return r.service_suivant ? `En route vers ${r.service_suivant}` : 'En circulation';
+  return r.service_actuel || 'Non attribué';
 }
 
 function lireSession() {
@@ -54,7 +58,7 @@ export default function PageVisionneur() {
     setErreur('');
     setResultat(null);
     try {
-      const { data } = await client.get(`/parapheurs/${recherche.trim().toUpperCase()}`);
+      const { data } = await client.get(`/public/parapheurs/${encodeURIComponent(recherche.trim().toUpperCase())}`);
       setResultat(data);
     } catch (err) {
       if (err.response?.status === 404) {
@@ -123,70 +127,44 @@ export default function PageVisionneur() {
 
         {resultat && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 800, margin: '0 auto' }}>
-
             <div className="carte">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-                <div>
-                  <h2 style={{ fontSize: 18, fontWeight: 700 }}>Parapheur {resultat.numero}</h2>
-                  <p style={{ fontSize: 13, color: 'var(--texte2)', marginTop: 4 }}>{resultat.titre || '—'}</p>
-                  <p style={{ fontSize: 12, color: 'var(--texte3)', marginTop: 2 }}>Créé le {formaterDate(resultat.created_at)}</p>
-                </div>
-                <span className={`badge ${STATUTS[resultat.statut]?.classe || 'badge-gris'}`}>
-                  {STATUTS[resultat.statut]?.label || resultat.statut}
-                </span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: 18, fontWeight: 700 }}>Parapheur {resultat.numero}</h2>
+                <span className={`badge ${classeEtat(resultat.etat)}`} style={{ fontSize: 13 }}>{libelleEtat(resultat.etat)}</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div style={{ background: 'var(--fond2)', borderRadius: 10, padding: 14 }}>
-                  <p style={{ fontSize: 12, color: 'var(--texte2)' }}>Opérateur dernier scan</p>
-                  <p style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>
-                    {resultat.scans?.[0]?.operateur_nom || '—'}
-                  </p>
+
+              {resultat.etat === 'en_attente' && resultat.service_actuel && (
+                <div style={{ background: '#FDEFD9', color: '#8A4B08', borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600, marginBottom: 12 }}>
+                  Le service {resultat.service_actuel} va prendre en charge votre parapheur.
                 </div>
-                <div style={{ background: 'var(--fond2)', borderRadius: 10, padding: 14 }}>
-                  <p style={{ fontSize: 12, color: 'var(--texte2)' }}>Dernier scan</p>
-                  <p style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>
-                    {formaterDate(resultat.scans?.[0]?.scanned_at)}
-                  </p>
-                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                <Ligne titre="État" valeur={libelleEtat(resultat.etat)}
+                  date={resultat.etat_depuis && `depuis le ${formaterDate(resultat.etat_depuis)}`} />
+                <Ligne titre="Service" valeur={texteService(resultat)}
+                  date={(resultat.etat === 'en_circulation' ? resultat.etat_depuis : resultat.service_depuis)
+                    && `depuis le ${formaterDate(resultat.etat === 'en_circulation' ? resultat.etat_depuis : resultat.service_depuis)}`} />
+                <Ligne titre="Lieu" valeur={resultat.lieu?.nom ? `📍 ${resultat.lieu.nom}` : '—'}
+                  date={resultat.lieu?.date && `scanné le ${formaterDate(resultat.lieu.date)}`} />
               </div>
             </div>
 
             <div className="carte">
-              <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>
-                Historique des scans ({resultat.scans?.length || 0})
-              </h3>
-              {!resultat.scans?.length ? (
-                <p style={{ color: 'var(--texte3)', fontSize: 13 }}>Aucun scan enregistré.</p>
+              <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Commentaires</h3>
+              {resultat.commentaires.length === 0 ? (
+                <p style={{ color: 'var(--texte3)', fontSize: 13 }}>Aucun commentaire.</p>
               ) : (
-                <div>
-                  {resultat.scans.map((sc, i) => (
-                    <div key={sc.id} style={{ display: 'flex', gap: 12, paddingBottom: 16 }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                        <div style={{
-                          width: 10, height: 10, borderRadius: '50%', flexShrink: 0, marginTop: 3,
-                          background: i === 0 ? 'var(--bleu)' : 'var(--vert)',
-                        }} />
-                        {i < resultat.scans.length - 1 && (
-                          <div style={{ width: 1.5, flexGrow: 1, background: 'var(--bordure)', margin: '4px auto' }} />
-                        )}
-                      </div>
-                      <div style={{ flex: 1, paddingBottom: 4 }}>
-                        <p style={{ fontSize: 13, fontWeight: 500 }}>{sc.operateur_nom || 'Scanner inconnu'}</p>
-                        {sc.nom_lieu && (
-                          <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)', marginTop: 2 }}>
-                            📍 {sc.nom_lieu}
-                          </p>
-                        )}
-                        <p style={{ fontSize: 12, color: 'var(--texte2)', marginTop: 2 }}>
-                          {formaterDate(sc.scanned_at)}
-                        </p>
-                      </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {resultat.commentaires.map((c, i) => (
+                    <div key={i} style={{ borderLeft: '3px solid var(--vert)', paddingLeft: 12 }}>
+                      <p style={{ fontSize: 14, whiteSpace: 'pre-wrap' }}>{c.texte}</p>
+                      <p style={{ fontSize: 12, color: 'var(--texte3)', marginTop: 4 }}>{formaterDate(c.created_at)}</p>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-
           </div>
         )}
       </main>

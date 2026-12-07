@@ -1,165 +1,176 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import client from '../api/client';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import clientSuperviseur from '../api/superviseur';
+import EnTeteSuperviseur from '../composants/EnTeteSuperviseur';
+import { FenetreAction } from '../composants/ActionsParapheur';
+import { actionsPossibles } from '../actionsCircuit';
+import { classeEtat, formaterDate, libelleEtat, libelleEvenement } from '../etats';
 
-function formaterDate(d) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('fr-FR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  });
+const titreCase = { fontSize: 11, color: '#9AA3AE', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 };
+const valeurCase = { fontSize: 14, fontWeight: 700, color: 'var(--bleu)', marginTop: 4 };
+
+function Info({ titre, children }) {
+  return (
+    <div style={{ background: '#F4F7FA', borderRadius: 10, padding: '12px 16px' }}>
+      <p style={titreCase}>{titre}</p>
+      <div style={valeurCase}>{children}</div>
+    </div>
+  );
 }
 
-const STATUTS = {
-  en_circulation: { label: 'En circulation', classe: 'badge-vert' },
-  archive:        { label: 'Archivé',         classe: 'badge-gris' },
-};
-
 export default function PageDetailParapheur() {
-  const navigate = useNavigate();
   const { numero } = useParams();
-  const superviseur = JSON.parse(localStorage.getItem('superviseur_user') || 'null');
   const [parapheur, setParapheur] = useState(null);
+  const [services, setServices] = useState([]);
+  const [monService, setMonService] = useState(null);
   const [chargement, setChargement] = useState(true);
-  const [erreur, setErreur]         = useState('');
+  const [erreur, setErreur] = useState('');
+  const [action, setAction] = useState(null);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreurAction, setErreurAction] = useState('');
 
-  function deconnecter() {
-    localStorage.removeItem('superviseur_token');
-    localStorage.removeItem('superviseur_user');
-    navigate('/', { replace: true });
-  }
+  const charger = useCallback(() => {
+    return clientSuperviseur.get(`/parapheurs/${numero.toUpperCase()}`)
+      .then(({ data }) => { setParapheur(data); setErreur(''); })
+      .catch(err => setErreur(err.response?.status === 404 ? 'Parapheur introuvable.' : 'Erreur lors du chargement.'));
+  }, [numero]);
 
   useEffect(() => {
-    client.get(`/parapheurs/${numero.toUpperCase()}`)
-      .then(({ data }) => setParapheur(data))
-      .catch(err => {
-        if (err.response?.status === 404) setErreur('Parapheur introuvable.');
-        else setErreur('Erreur lors du chargement.');
-      })
-      .finally(() => setChargement(false));
-  }, [numero]);
+    charger().finally(() => setChargement(false));
+    clientSuperviseur.get('/services').then(({ data }) => setServices(data.services)).catch(() => {});
+    clientSuperviseur.get('/parapheurs/direction').then(({ data }) => setMonService(data.mon_service_id)).catch(() => {});
+  }, [charger]);
+
+  async function executer(corps) {
+    setEnvoi(true);
+    setErreurAction('');
+    try {
+      const { data } = await clientSuperviseur.post(`/parapheurs/${parapheur.numero}/actions`, corps);
+      setParapheur(data);
+      setAction(null);
+    } catch (err) {
+      setErreurAction(err.response?.data?.message || 'L’action n’a pas pu être enregistrée.');
+      if (err.response?.status === 409) charger();
+    } finally {
+      setEnvoi(false);
+    }
+  }
+
+  const actions = parapheur ? actionsPossibles(parapheur, monService) : [];
 
   return (
     <div style={{ minHeight: '100vh', background: '#F4F7FA' }}>
+      <EnTeteSuperviseur />
 
-      {/* Header */}
-      <header style={{
-        background: 'var(--vert-bandeau)', borderBottom: '1px solid var(--bordure)', padding: '2px 24px',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap',
-      }}>
-        <img src="/Logo_Parapheur.png" alt="CoeurTrace" style={{ width: 150, height: 'auto', objectFit: 'contain' }} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Link to="/parapheurs" style={{ fontSize: 12, color: 'var(--vert-fonce)', textDecoration: 'none', fontWeight: 600 }}>← Retour</Link>
-          <Link to="/documents" style={{ fontSize: 12, color: 'var(--vert-fonce)', textDecoration: 'none', fontWeight: 600 }}>Documents &amp; QR codes</Link>
-          <span style={{ fontSize: 13, color: 'var(--texte2)', fontWeight: 500 }}>
-            Connecté : {superviseur?.nom || superviseur?.identifiant || 'Superviseur'}
-          </span>
-          <button className="btn btn-primaire" onClick={deconnecter} style={{ padding: '6px 14px', fontSize: 12 }}>
-            Déconnexion
-          </button>
-        </div>
-      </header>
-
-      <main style={{ padding: '28px 32px', maxWidth: 860, margin: '0 auto' }}>
+      <main style={{ padding: '24px 32px', maxWidth: 1040, margin: '0 auto' }}>
+        <Link to="/parapheurs" style={{ fontSize: 12, color: 'var(--vert-fonce)', fontWeight: 600 }}>← Retour à la liste</Link>
 
         {chargement && <div className="chargement">Chargement…</div>}
-        {erreur     && <div className="message-erreur">{erreur}</div>}
+        {erreur && <div className="message-erreur" style={{ marginTop: 12 }}>{erreur}</div>}
 
         {parapheur && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-
-            {/* Fiche parapheur */}
-            <div className="carte">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginTop: 12 }}>
+            <section className="carte">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
                 <div>
-                  <p style={{ fontSize: 12, color: '#9AA3AE', textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600, marginBottom: 4 }}>Parapheur</p>
+                  <p style={titreCase}>Parapheur</p>
                   <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--bleu)' }}>{parapheur.numero}</h1>
-                  {parapheur.titre && <p style={{ fontSize: 14, color: '#5A6472', marginTop: 4 }}>{parapheur.titre}</p>}
-                  <p style={{ fontSize: 12, color: '#9AA3AE', marginTop: 6 }}>Créé le {formaterDate(parapheur.created_at)}</p>
+                  <p style={{ fontSize: 14, color: '#3A4148', marginTop: 4 }}>{parapheur.objet || parapheur.titre || '—'}</p>
+                  <p style={{ fontSize: 12, color: '#9AA3AE', marginTop: 6 }}>
+                    Personne à l’origine : {parapheur.personne_origine || '—'}
+                  </p>
                 </div>
-                <span className={`badge ${STATUTS[parapheur.statut]?.classe || 'badge-gris'}`} style={{ fontSize: 12 }}>
-                  {STATUTS[parapheur.statut]?.label || parapheur.statut}
-                </span>
+                <div style={{ textAlign: 'right' }}>
+                  <span className={`badge ${classeEtat(parapheur.etat)}`} style={{ fontSize: 13 }}>{libelleEtat(parapheur.etat)}</span>
+                  {parapheur.etat_depuis && (
+                    <p style={{ fontSize: 12, color: 'var(--texte2)', marginTop: 6 }}>depuis le {formaterDate(parapheur.etat_depuis)}</p>
+                  )}
+                </div>
               </div>
 
-              {parapheur.scans?.length > 0 && (
+              <div className="sep" />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                <Info titre="Service actuel">{parapheur.service_actuel_nom || 'Non attribué'}</Info>
+                <Info titre="Service suivant">{parapheur.service_suivant_nom || '—'}</Info>
+                <Info titre="Dernier lieu">{parapheur.dernier_lieu ? `📍 ${parapheur.dernier_lieu}` : '—'}</Info>
+              </div>
+
+              {actions.length > 0 && (
                 <>
                   <div className="sep" />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                    <div style={{ background: '#F4F7FA', borderRadius: 10, padding: '12px 16px' }}>
-                      <p style={{ fontSize: 11, color: '#9AA3AE', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Dernier scan</p>
-                      <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)', marginTop: 4 }}>{formaterDate(parapheur.scans[0].scanned_at)}</p>
-                    </div>
-                    <div style={{ background: '#F4F7FA', borderRadius: 10, padding: '12px 16px' }}>
-                      <p style={{ fontSize: 11, color: '#9AA3AE', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Opérateur</p>
-                      <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)', marginTop: 4 }}>{parapheur.scans[0].operateur_nom || '—'}</p>
-                    </div>
-                    <div style={{ background: '#F4F7FA', borderRadius: 10, padding: '12px 16px' }}>
-                      <p style={{ fontSize: 11, color: '#9AA3AE', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Localisation</p>
-                      <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)', marginTop: 4 }}>{parapheur.scans[0].nom_lieu || '—'}</p>
-                    </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {actions.map(a => (
+                      <button key={a.code} type="button"
+                        className={`btn ${a.principal ? 'btn-primaire' : ''}`}
+                        style={a.danger ? { color: 'var(--rouge)', borderColor: 'var(--rouge)' } : undefined}
+                        onClick={() => { setErreurAction(''); setAction(a); }}>
+                        {a.libelle}
+                      </button>
+                    ))}
                   </div>
                 </>
               )}
-            </div>
+              {!monService && (
+                <p style={{ fontSize: 12, color: 'var(--texte3)', marginTop: 12 }}>
+                  Votre compte n’est rattaché à aucun service : vous pouvez consulter ce parapheur mais pas agir dessus.
+                </p>
+              )}
+            </section>
 
-            {/* Historique complet */}
-            <div className="carte" style={{ padding: 0, overflow: 'hidden' }}>
-              <div style={{ padding: '16px 20px', borderBottom: '1px solid #E2E6EA', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)' }}>Historique complet</h2>
-                <span style={{ fontSize: 12, color: '#9AA3AE' }}>{parapheur.scans?.length || 0} scan(s)</span>
+            <section className="carte" style={{ padding: 0, overflowX: 'auto' }}>
+              <div style={{ padding: '16px 20px', borderBottom: '1px solid #E2E6EA', display: 'flex', justifyContent: 'space-between' }}>
+                <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--bleu)' }}>Historique</h2>
+                <span style={{ fontSize: 12, color: '#9AA3AE' }}>{parapheur.historique.length} événement(s)</span>
               </div>
-
-              {!parapheur.scans?.length ? (
-                <div style={{ padding: 40, textAlign: 'center', color: '#9AA3AE', fontSize: 13 }}>
-                  Aucun scan enregistré pour ce parapheur.
-                </div>
+              {parapheur.historique.length === 0 ? (
+                <div style={{ padding: 40, textAlign: 'center', color: '#9AA3AE', fontSize: 13 }}>Aucun événement enregistré.</div>
               ) : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ background: '#F4F7FA', borderBottom: '1px solid #E2E6EA' }}>
-                      {['#', 'Date et heure', 'Opérateur', 'Localisation', 'Coordonnées GPS'].map(h => (
-                        <th key={h} style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600, color: '#5A6472', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>{h}</th>
+                      {['Date et heure', 'Événement', 'État après', 'Service', 'Lieu', 'Commentaire'].map(h => (
+                        <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontWeight: 600, color: '#5A6472', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {parapheur.scans.map((sc, i) => (
-                      <tr key={sc.id} style={{ borderBottom: i < parapheur.scans.length - 1 ? '1px solid #E2E6EA' : 'none' }}>
-                        <td style={{ padding: '13px 20px' }}>
-                          <div style={{
-                            width: 24, height: 24, borderRadius: '50%',
-                            background: i === 0 ? 'var(--bleu)' : '#E2E6EA',
-                            color: i === 0 ? 'white' : '#5A6472',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: 11, fontWeight: 700,
-                          }}>
-                            {i + 1}
-                          </div>
+                    {parapheur.historique.map((h, i) => (
+                      <tr key={h.id} style={{ borderBottom: i < parapheur.historique.length - 1 ? '1px solid #E2E6EA' : 'none', verticalAlign: 'top' }}>
+                        <td style={{ padding: '12px 16px', color: 'var(--bleu)', whiteSpace: 'nowrap' }}>{formaterDate(h.date)}</td>
+                        <td style={{ padding: '12px 16px', color: '#3A4148' }}>
+                          {libelleEvenement(h.type)}
+                          {h.motif && <p style={{ fontSize: 12, color: 'var(--texte2)', marginTop: 2 }}>{h.motif}</p>}
+                          {h.type === 'fin_traitement' || h.type === 'signature' || h.type === 'service_suivant'
+                            ? <p style={{ fontSize: 12, color: 'var(--texte2)', marginTop: 2 }}>vers {h.service_suivant_nom || '—'}</p>
+                            : null}
                         </td>
-                        <td style={{ padding: '13px 20px', fontWeight: i === 0 ? 700 : 400, color: 'var(--bleu)' }}>
-                          {formaterDate(sc.scanned_at)}
-                          {i === 0 && <span style={{ marginLeft: 8, fontSize: 10, background: 'var(--bleu-clair)', color: 'var(--bleu)', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>Dernier</span>}
+                        <td style={{ padding: '12px 16px' }}>
+                          {h.etat_apres ? <span className={`badge ${classeEtat(h.etat_apres)}`}>{libelleEtat(h.etat_apres)}</span> : '—'}
                         </td>
-                        <td style={{ padding: '13px 20px', color: 'var(--bleu)' }}>{sc.operateur_nom || '—'}</td>
-                        <td style={{ padding: '13px 20px', color: '#5A6472' }}>
-                          {sc.nom_lieu ? `📍 ${sc.nom_lieu}` : '—'}
-                        </td>
-                        <td style={{ padding: '13px 20px', color: '#9AA3AE', fontSize: 12 }}>
-                          {sc.latitude && sc.longitude
-                            ? `${parseFloat(sc.latitude).toFixed(4)}° N, ${parseFloat(sc.longitude).toFixed(4)}° E`
-                            : '—'}
+                        <td style={{ padding: '12px 16px', color: '#5A6472' }}>{h.service_nom || '—'}</td>
+                        <td style={{ padding: '12px 16px', color: '#5A6472' }}>{h.nom_lieu ? `📍 ${h.nom_lieu}` : '—'}</td>
+                        <td style={{ padding: '12px 16px', color: '#3A4148', maxWidth: 280 }}>
+                          {h.commentaire ? (
+                            <>
+                              {h.commentaire.texte}
+                              {h.commentaire.expire && <span className="badge badge-gris" style={{ marginLeft: 6 }}>Expiré</span>}
+                            </>
+                          ) : '—'}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
-            </div>
-
+            </section>
           </div>
         )}
       </main>
+
+      {action && parapheur && (
+        <FenetreAction action={action} parapheur={parapheur} services={services}
+          onFermer={() => setAction(null)} onValider={executer} envoi={envoi} erreur={erreurAction} />
+      )}
     </div>
   );
 }

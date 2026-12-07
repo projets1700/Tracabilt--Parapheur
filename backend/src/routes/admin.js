@@ -2,7 +2,8 @@ const express = require('express');
 const multer = require('multer');
 const exigerAdmin = require('../middleware/exigerAdmin');
 const ctrl = require('../controllers/adminController');
-const { supprimerParapheur } = require('../controllers/parapheursController');
+const { supprimerParapheur, modifierInfosParapheur } = require('../controllers/parapheursController');
+const services = require('../controllers/servicesController');
 
 const router = express.Router();
 
@@ -46,5 +47,10 @@ router.put('/superviseurs/:id',    exigerAdmin, ctrl.modifierSuperviseur);
 router.delete('/superviseurs/:id', exigerAdmin, ctrl.supprimerSuperviseur);
 router.delete('/scans/:id',        exigerAdmin, ctrl.supprimerScan);
 router.delete('/parapheurs/:id',   exigerAdmin, supprimerParapheur);
+router.put('/parapheurs/:id',      exigerAdmin, modifierInfosParapheur);
+router.get('/services',            exigerAdmin, services.listerServicesAdmin);
+router.post('/services',           exigerAdmin, services.creerService);
+router.put('/services/:id',        exigerAdmin, services.modifierService);
+router.delete('/services/:id',     exigerAdmin, services.supprimerService);
 
 module.exports = router;

@@ -16,6 +16,7 @@ import { api } from '../services/api';
 import { demanderPermissions, obtenirPosition } from '../services/gps';
 import { ajouterScanLocal, chargerScansLocaux } from '../services/stockage';
 import { theme } from '../theme';
+import { messageScan } from '../etats';
 
 const COOLDOWN_MS = 1 * 60 * 1000;
 const COOLDOWN_KEY = 'cooldown_scans';
@@ -118,20 +119,21 @@ export default function EcranScanner({ scanner, onDeconnexion }) {
 
     setScanning(true);
     try {
-      await api.enregistrerScan(scanData);
+      const reponse = await api.enregistrerScan(scanData);
       // Ne pas laisser une erreur de stockage local masquer le succès serveur
       try { await ajouterScanLocal(scanData, 'synchronise'); } catch {}
       setResultat({
         succes: true,
         numero,
-        message: lieu ? `Scan enregistré — ${lieu.nom_lieu}` : 'Scan enregistré avec succès !',
+        message: messageScan(reponse),
+        lieu: lieu?.nom_lieu || null,
       });
     } catch (err) {
       const estErreurReseau =
         !err?.message || err.message === 'Network request failed' || err.message.includes('fetch');
       if (estErreurReseau) {
         try { await ajouterScanLocal(scanData, 'en_attente'); } catch {}
-        setResultat({ succes: false, horsligne: true, numero, message: 'Hors-ligne — scan sauvegardé localement.' });
+        setResultat({ succes: false, horsligne: true, numero, message: 'Scan enregistré, en attente d’envoi.' });
       } else {
         setResultat({ succes: false, numero, message: err?.message || 'Erreur inconnue.' });
       }
@@ -226,6 +228,7 @@ export default function EcranScanner({ scanner, onDeconnexion }) {
               </Text>
               <Text style={styles.modalNumero}>{resultat.numero}</Text>
               <Text style={styles.modalMessage}>{resultat.message}</Text>
+              {resultat.lieu && <Text style={styles.modalMessage}>📍 {resultat.lieu}</Text>}
               <TouchableOpacity style={styles.bouton} onPress={() => setResultat(null)}>
                 <Text style={styles.boutonTexte}>Scanner un autre</Text>
               </TouchableOpacity>

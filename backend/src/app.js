@@ -9,6 +9,7 @@ const adminRoutes       = require('./routes/admin');
 const superviseurRoutes = require('./routes/superviseur');
 const documentsRoutes   = require('./routes/documents');
 const webhookRoutes     = require('./routes/webhook');
+const publicRoutes      = require('./routes/public');
 
 const app = express();
 
@@ -28,6 +29,7 @@ app.use('/api/admin',       adminRoutes);
 app.use('/api/superviseur', superviseurRoutes);
 app.use('/api/documents',   documentsRoutes);
 app.use('/api/webhooks',    webhookRoutes);
+app.use('/api',             publicRoutes);
 
 app.get('/api/sante', (req, res) => {
   res.json({ statut: 'ok' });

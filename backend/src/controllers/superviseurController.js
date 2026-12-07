@@ -12,13 +12,22 @@ async function connexion(req, res) {
     if (!identifiant || !mot_de_passe) {
       return res.status(400).json({ message: 'Identifiant et mot de passe requis.' });
     }
-    const r = await pool.query('SELECT * FROM superviseurs WHERE LOWER(identifiant) = LOWER($1)', [identifiant.trim()]);
+    const r = await pool.query(
+      `SELECT su.*, s.nom AS service_nom FROM superviseurs su
+       LEFT JOIN services s ON s.id = su.service_id
+       WHERE LOWER(su.identifiant) = LOWER($1)`, [identifiant.trim()]);
     const sup = r.rows[0];
     if (!sup || !(await bcrypt.compare(mot_de_passe, sup.password_hash))) {
       return res.status(401).json({ message: 'Identifiants incorrects.' });
     }
     const token = signerToken({ id: sup.id, nom: sup.nom, identifiant: sup.identifiant, role: 'superviseur' });
-    res.json({ token, utilisateur: { id: sup.id, nom: sup.nom, identifiant: sup.identifiant, role: 'superviseur' } });
+    res.json({
+      token,
+      utilisateur: {
+        id: sup.id, nom: sup.nom, identifiant: sup.identifiant, role: 'superviseur',
+        service_id: sup.service_id, service_nom: sup.service_nom,
+      },
+    });
   } catch (err) {
     console.error('connexion superviseur :', err);
     res.status(500).json({ message: 'Erreur serveur.' });

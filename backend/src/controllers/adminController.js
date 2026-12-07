@@ -247,6 +247,7 @@ async function creerScanner(req, res) {
         return res.status(201).json({ scanner: r.rows[0] });
       } catch (err) {
         if (err.code === '23505') continue; // identifiant déjà pris entretemps, on réessaie avec le suivant
+        if (err.code === '23503') return res.status(400).json({ message: 'Service inconnu.' });
         throw err;
       }
     }
@@ -349,7 +350,9 @@ async function telechargerApk(req, res) {
 async function listerSuperviseurs(req, res) {
   try {
     const r = await pool.query(
-      'SELECT id, nom, identifiant, created_at FROM superviseurs ORDER BY created_at DESC'
+      `SELECT su.id, su.nom, su.identifiant, su.created_at, su.service_id, s.nom AS service_nom
+       FROM superviseurs su LEFT JOIN services s ON s.id = su.service_id
+       ORDER BY su.created_at DESC`
     );
     res.json({ superviseurs: r.rows });
   } catch (err) {
@@ -374,6 +377,8 @@ async function creerSuperviseur(req, res) {
     if (!nom || !mot_de_passe) {
       return res.status(400).json({ message: 'Nom et mot de passe sont obligatoires.' });
     }
+    const serviceId = lireServiceId(req.body.service_id);
+    if (serviceId === false) return res.status(400).json({ message: 'Service invalide.' });
     if (!/^\d{4}$/.test(mot_de_passe)) {
       return res.status(400).json({ message: 'Le mot de passe doit être un code à 4 chiffres.' });
     }
@@ -382,12 +387,13 @@ async function creerSuperviseur(req, res) {
       const identifiant = await genererIdentifiantSuperviseur();
       try {
         const r = await pool.query(
-          'INSERT INTO superviseurs (nom, identifiant, password_hash, premiere_connexion) VALUES ($1, $2, $3, FALSE) RETURNING id, nom, identifiant, created_at',
-          [nom.trim(), identifiant, hash]
+          'INSERT INTO superviseurs (nom, identifiant, password_hash, premiere_connexion, service_id) VALUES ($1, $2, $3, FALSE, $4) RETURNING id, nom, identifiant, created_at, service_id',
+          [nom.trim(), identifiant, hash, serviceId]
         );
         return res.status(201).json({ superviseur: r.rows[0] });
       } catch (err) {
         if (err.code === '23505') continue; // identifiant déjà pris entretemps, on réessaie avec le suivant
+        if (err.code === '23503') return res.status(400).json({ message: 'Service inconnu.' });
         throw err;
       }
     }
@@ -398,26 +404,41 @@ async function creerSuperviseur(req, res) {
   }
 }
 
+/** Service de rattachement : null (aucun), un identifiant, ou false si la valeur est invalide. */
+function lireServiceId(valeur) {
+  if (valeur === undefined || valeur === null || valeur === '') return null;
+  return /^\d+$/.test(String(valeur)) ? Number(valeur) : false;
+}
+
 async function modifierSuperviseur(req, res) {
   try {
     const { id } = req.params;
     const { mot_de_passe } = req.body;
-    if (!mot_de_passe) {
+    const changeService = Object.prototype.hasOwnProperty.call(req.body, 'service_id');
+    if (!mot_de_passe && !changeService) {
       return res.status(400).json({ message: 'Aucune modification fournie.' });
     }
-    if (!/^\d{4}$/.test(mot_de_passe)) {
+    if (mot_de_passe && !/^\d{4}$/.test(mot_de_passe)) {
       return res.status(400).json({ message: 'Le mot de passe doit être un code à 4 chiffres.' });
     }
-    const hash = await bcrypt.hash(mot_de_passe, 10);
+    const serviceId = changeService ? lireServiceId(req.body.service_id) : null;
+    if (serviceId === false) return res.status(400).json({ message: 'Service invalide.' });
+
+    const sets = [];
+    const params = [];
+    if (mot_de_passe) { params.push(await bcrypt.hash(mot_de_passe, 10)); sets.push(`password_hash = $${params.length}`); }
+    if (changeService) { params.push(serviceId); sets.push(`service_id = $${params.length}`); }
+    params.push(id);
     const r = await pool.query(
-      'UPDATE superviseurs SET password_hash = $1 WHERE id = $2 RETURNING id, nom, identifiant, created_at',
-      [hash, id]
+      `UPDATE superviseurs SET ${sets.join(', ')} WHERE id = $${params.length} RETURNING id, nom, identifiant, created_at, service_id`,
+      params
     );
     if (r.rows.length === 0) {
       return res.status(404).json({ message: 'Superviseur introuvable.' });
     }
     res.json({ superviseur: r.rows[0] });
   } catch (err) {
+    if (err.code === '23503') return res.status(400).json({ message: 'Service inconnu.' });
     console.error('modifierSuperviseur :', err);
     res.status(500).json({ message: 'Erreur serveur.' });
   }

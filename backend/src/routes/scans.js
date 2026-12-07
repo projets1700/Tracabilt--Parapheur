@@ -5,6 +5,6 @@ const { reglesScan } = require('../middleware/validation');
 
 router.post('/',     exigerScanner, reglesScan, enregistrerScan);
 router.post('/sync', exigerScanner, synchroniserScans);
-router.get('/',      listerScans);
+router.get('/',      exigerScanner, listerScans);
 
 module.exports = router;

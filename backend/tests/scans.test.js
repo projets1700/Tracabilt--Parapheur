@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const app = require('../src/app');
 
 const SECRET = process.env.JWT_SECRET || 'secret_dev_a_changer';
-const tokenScanner = () => jwt.sign({ id: 'uuid-scan', role: 'scanner' }, SECRET);
+const tokenScanner = () => jwt.sign({ id: '00000000-0000-0000-0000-000000000001', role: 'scanner' }, SECRET);
 
 describe('POST /api/scans', () => {
   test('sans token → 401', async () => {
@@ -29,8 +29,13 @@ describe('POST /api/scans', () => {
 });
 
 describe('GET /api/scans', () => {
-  test('répond 200', async () => {
+  test('sans token → 401', async () => {
     const res = await request(app).get('/api/scans');
+    expect(res.status).toBe(401);
+  });
+
+  test('scanner → ses propres scans', async () => {
+    const res = await request(app).get('/api/scans').set('Authorization', `Bearer ${tokenScanner()}`);
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('scans');
     expect(res.body).toHaveProperty('total');

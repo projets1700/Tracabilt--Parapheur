@@ -2,20 +2,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import client from '../api/client';
+import OngletServices from '../composants/admin/OngletServices';
+import FicheParapheurAdmin from '../composants/admin/FicheParapheurAdmin';
+import { classeEtat, libelleEtat } from '../etats';
 
 function formaterDate(d) {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function ModalFicheSuperviseur({ superviseur, onFermer, onEnregistrer }) {
+function ModalFicheSuperviseur({ superviseur, services, onFermer, onEnregistrer }) {
   const [pin, setPin] = useState('');
+  const [serviceId, setServiceId] = useState('');
   const [erreur, setErreur] = useState('');
   const [soumission, setSoumission] = useState(false);
 
   useEffect(() => {
     if (superviseur) {
       setPin('');
+      setServiceId(superviseur.service_id != null ? String(superviseur.service_id) : '');
       setErreur('');
     }
   }, [superviseur]);
@@ -23,18 +28,22 @@ function ModalFicheSuperviseur({ superviseur, onFermer, onEnregistrer }) {
   if (!superviseur) return null;
 
   async function handleEnregistrer() {
-    if (!pin) {
-      setErreur('Saisissez un nouveau code PIN à enregistrer.');
+    const serviceChange = serviceId !== (superviseur.service_id != null ? String(superviseur.service_id) : '');
+    if (!pin && !serviceChange) {
+      setErreur('Aucune modification à enregistrer.');
       return;
     }
-    if (!/^\d{4}$/.test(pin)) {
+    if (pin && !/^\d{4}$/.test(pin)) {
       setErreur('Le code PIN doit contenir exactement 4 chiffres.');
       return;
     }
     setErreur('');
     setSoumission(true);
     try {
-      await onEnregistrer(superviseur.id, { mot_de_passe: pin });
+      const changes = {};
+      if (pin) changes.mot_de_passe = pin;
+      if (serviceChange) changes.service_id = serviceId || null;
+      await onEnregistrer(superviseur.id, changes);
       onFermer();
     } catch (err) {
       setErreur(err.response?.data?.message || 'Erreur lors de la modification.');
@@ -72,6 +81,14 @@ function ModalFicheSuperviseur({ superviseur, onFermer, onEnregistrer }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
           <span style={{ color: 'var(--texte2)', fontWeight: 500 }}>Créé le</span>
           <span style={{ fontWeight: 600 }}>{formaterDate(superviseur.created_at)}</span>
+        </div>
+
+        <div>
+          <label className="label-champ">Service</label>
+          <select className="champ" value={serviceId} onChange={e => setServiceId(e.target.value)}>
+            <option value="">Aucun service</option>
+            {services.map(s => <option key={s.id} value={s.id}>{s.nom}</option>)}
+          </select>
         </div>
 
         <div>
@@ -309,7 +326,7 @@ export default function PageAdmin() {
   const [superviseurs, setSuperviseurs]               = useState([]);
   const [superviseurFiche, setSuperviseurFiche]       = useState(null);
   const [ajoutSupOuvert, setAjoutSupOuvert]           = useState(false);
-  const [formSuperviseur, setFormSuperviseur]         = useState({ nom: '', mot_de_passe: '' });
+  const [formSuperviseur, setFormSuperviseur]         = useState({ nom: '', mot_de_passe: '', service_id: '' });
   const [soumissionSup, setSoumissionSup]             = useState(false);
   const [ajoutOuvert, setAjoutOuvert] = useState(false);
   const [soumission, setSoumission]   = useState(false);
@@ -320,6 +337,8 @@ export default function PageAdmin() {
   const [adminFiche, setAdminFiche]                   = useState(null);
   const [parapheurs, setParapheurs]                     = useState([]);
   const [chargementParapheurs, setChargementParapheurs] = useState(true);
+  const [services, setServices]                         = useState([]);
+  const [ficheParapheur, setFicheParapheur]             = useState(null);
 
   useEffect(() => {
     if (!localStorage.getItem('admin_token')) navigate('/connexion', { replace: true });
@@ -354,11 +373,19 @@ export default function PageAdmin() {
     } catch {}
   }, []);
 
+  const chargerServices = useCallback(async () => {
+    try {
+      const { data } = await clientAdmin().get('/admin/services');
+      setServices(data.services);
+    } catch { /* l'erreur d'authentification est traitée par chargerScanners */ }
+  }, []);
+
   useEffect(() => {
     chargerScanners();
     chargerSuperviseurs();
     chargerAdmins();
-  }, [chargerScanners, chargerSuperviseurs, chargerAdmins]);
+    chargerServices();
+  }, [chargerScanners, chargerSuperviseurs, chargerAdmins, chargerServices]);
 
   const chargerParapheurs = useCallback(async () => {
     setChargementParapheurs(true);
@@ -402,9 +429,9 @@ export default function PageAdmin() {
     setErreur('');
     setSoumissionSup(true);
     try {
-      const { data } = await clientAdmin().post('/admin/superviseurs', formSuperviseur);
+      const { data } = await clientAdmin().post('/admin/superviseurs', { ...formSuperviseur, service_id: formSuperviseur.service_id || null });
       afficherSucces(`Superviseur "${formSuperviseur.nom}" créé — identifiant : ${data.superviseur.identifiant}`);
-      setFormSuperviseur({ nom: '', mot_de_passe: '' });
+      setFormSuperviseur({ nom: '', mot_de_passe: '', service_id: '' });
       setAjoutSupOuvert(false);
       chargerSuperviseurs();
     } catch (err) {
@@ -450,6 +477,7 @@ export default function PageAdmin() {
       await clientAdmin().delete(`/admin/superviseurs/${id}`);
       afficherSucces('Superviseur supprimé.');
       chargerSuperviseurs();
+      chargerServices();
     } catch (err) {
       setErreur(err.response?.data?.message || 'Erreur lors de la suppression.');
     }
@@ -465,6 +493,7 @@ export default function PageAdmin() {
     await clientAdmin().put(`/admin/superviseurs/${id}`, changes);
     afficherSucces('Superviseur modifié.');
     chargerSuperviseurs();
+    chargerServices();
   }
 
   async function handleModifierAdmin(id, changes) {
@@ -523,7 +552,11 @@ export default function PageAdmin() {
   return (
     <div style={{ minHeight: '100vh', background: 'var(--fond-page)' }}>
       <ModalFiche scanner={scannerFiche} onFermer={() => setScannerFiche(null)} onEnregistrer={handleModifierScanner} />
-      <ModalFicheSuperviseur superviseur={superviseurFiche} onFermer={() => setSuperviseurFiche(null)} onEnregistrer={handleModifierSuperviseur} />
+      <ModalFicheSuperviseur superviseur={superviseurFiche} services={services} onFermer={() => setSuperviseurFiche(null)} onEnregistrer={handleModifierSuperviseur} />
+      {ficheParapheur && (
+        <FicheParapheurAdmin numero={ficheParapheur} services={services} clientAdmin={clientAdmin}
+          onFermer={() => setFicheParapheur(null)} onModifie={() => { chargerParapheurs(); chargerServices(); }} />
+      )}
       <ModalFicheAdmin admin={adminFiche} onFermer={() => setAdminFiche(null)} onEnregistrer={handleModifierAdmin} />
 
       {/* Header */}
@@ -562,7 +595,7 @@ export default function PageAdmin() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 0, marginTop: 16 }}>
-          {[{ id: 'scanners', label: 'Scannaire' }, { id: 'superviseurs', label: 'Superviseurs' }, { id: 'admins', label: 'Administrateurs' }, { id: 'parapheurs', label: 'Parapheurs' }, { id: 'apk', label: 'Application mobile' }].map(o => (
+          {[{ id: 'scanners', label: 'Scannaire' }, { id: 'superviseurs', label: 'Superviseurs' }, { id: 'admins', label: 'Administrateurs' }, { id: 'parapheurs', label: 'Parapheurs' }, { id: 'services', label: 'Services' }, { id: 'apk', label: 'Application mobile' }].map(o => (
             <button
               key={o.id}
               onClick={() => setOnglet(o.id)}
@@ -690,7 +723,14 @@ export default function PageAdmin() {
                     <label className="label-champ">Identifiant</label>
                     <input className="champ" value={prochainIdentifiantSuperviseur()} disabled style={{ color: 'var(--texte2)', fontWeight: 600, cursor: 'not-allowed' }} />
                   </div>
-                  <div style={{ gridColumn: '1/-1' }}>
+                  <div>
+                    <label className="label-champ">Service</label>
+                    <select className="champ" value={formSuperviseur.service_id} onChange={e => setFormSuperviseur(f => ({ ...f, service_id: e.target.value }))}>
+                      <option value="">Aucun service</option>
+                      {services.map(s => <option key={s.id} value={s.id}>{s.nom}</option>)}
+                    </select>
+                  </div>
+                  <div>
                     <label className="label-champ">Code PIN (4 chiffres) *</label>
                     <input
                       className="champ"
@@ -723,7 +763,7 @@ export default function PageAdmin() {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ background: 'var(--fond2)', borderBottom: '1px solid var(--bordure)' }}>
-                      {['Nom', 'Identifiant', 'Créé le', ''].map(h => (
+                      {['Nom', 'Identifiant', 'Service', 'Créé le', ''].map(h => (
                         <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontWeight: 600, color: 'var(--texte2)', fontSize: 12 }}>{h}</th>
                       ))}
                     </tr>
@@ -733,6 +773,7 @@ export default function PageAdmin() {
                       <tr key={s.id} style={{ borderBottom: i < superviseurs.length - 1 ? '1px solid var(--bordure)' : 'none' }}>
                         <td style={{ padding: '12px 16px', fontWeight: 600 }}>{s.nom}</td>
                         <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{s.identifiant}</td>
+                        <td style={{ padding: '12px 16px', color: s.service_nom ? 'var(--texte2)' : 'var(--texte3)' }}>{s.service_nom || 'Aucun'}</td>
                         <td style={{ padding: '12px 16px', color: 'var(--texte3)' }}>{formaterDate(s.created_at)}</td>
                         <td style={{ padding: '12px 16px' }}>
                           <div style={{ display: 'flex', gap: 6 }}>
@@ -843,11 +884,11 @@ export default function PageAdmin() {
                 Aucun parapheur enregistré
               </div>
             ) : (
-              <div className="carte" style={{ padding: 0, overflow: 'hidden' }}>
+              <div className="carte" style={{ padding: 0, overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ background: 'var(--fond2)', borderBottom: '1px solid var(--bordure)' }}>
-                      {['Numéro', 'Titre', 'Statut', 'Dernier scan', 'Localisation', ''].map(h => (
+                      {['Numéro', 'Objet', 'Personne à l’origine', 'État', 'Service actuel', 'Localisation', 'Dernier scan', ''].map(h => (
                         <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontWeight: 600, color: 'var(--texte2)', fontSize: 12 }}>{h}</th>
                       ))}
                     </tr>
@@ -856,18 +897,23 @@ export default function PageAdmin() {
                     {parapheurs.map((p, i) => (
                       <tr key={p.id} style={{ borderBottom: i < parapheurs.length - 1 ? '1px solid var(--bordure)' : 'none' }}>
                         <td style={{ padding: '12px 16px', fontWeight: 600 }}>{p.numero}</td>
-                        <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{p.titre || '—'}</td>
+                        <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{p.objet || '—'}</td>
+                        <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{p.personne_origine || '—'}</td>
                         <td style={{ padding: '12px 16px' }}>
-                          <span className={`badge ${p.statut === 'archive' ? 'badge-gris' : 'badge-vert'}`}>
-                            {p.statut === 'archive' ? 'Archivé' : 'En circulation'}
-                          </span>
+                          <span className={`badge ${classeEtat(p.etat)}`}>{libelleEtat(p.etat)}</span>
                         </td>
-                        <td style={{ padding: '12px 16px', color: 'var(--texte3)' }}>{formaterDate(p.dernier_scan)}</td>
+                        <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{p.service_actuel_nom || '—'}</td>
                         <td style={{ padding: '12px 16px', color: 'var(--texte2)' }}>{p.dernier_lieu ? `📍 ${p.dernier_lieu}` : '—'}</td>
+                        <td style={{ padding: '12px 16px', color: 'var(--texte3)' }}>{formaterDate(p.dernier_scan)}</td>
                         <td style={{ padding: '12px 16px' }}>
-                          <button className="btn btn-danger" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => supprimerParapheur(p.id, p.numero)}>
-                            Supprimer
-                          </button>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button className="btn" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => setFicheParapheur(p.numero)}>
+                              Fiche
+                            </button>
+                            <button className="btn btn-danger" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => supprimerParapheur(p.id, p.numero)}>
+                              Supprimer
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -876,6 +922,12 @@ export default function PageAdmin() {
               </div>
             )}
           </div>
+        )}
+
+        {onglet === 'services' && (
+          <OngletServices services={services} clientAdmin={clientAdmin}
+            onChange={() => { chargerServices(); chargerSuperviseurs(); }}
+            onSucces={afficherSucces} onErreur={setErreur} />
         )}
 
         {onglet === 'apk' && (
