@@ -1,0 +1,28 @@
+# Fichiers envoyés à EAS pour compiler l'application mobile : seul le dossier mobile/ est utile.
+# (Ce fichier remplace .gitignore pour EAS : on y reprend ses règles.)
+/backend/
+/frontend/
+/docker-compose.yml
+/README.md
+/COMMANDES.md
+/Lien.md
+/Cahier des charge projet/
+/Présentation/
+*.pdf
+*.odt
+*.docx
+*.pptx
+*.png
+!/mobile/assets/**
+~$*
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+coverage/
+dist/
+build/
